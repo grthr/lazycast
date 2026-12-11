@@ -10,8 +10,6 @@
 #
 #################################################################################
 managefrequency=0
-LD_LIBRARY_PATH=/opt/vc/lib
-export LD_LIBRARY_PATH
 while :
 do
 	p2pdevinterface=$(sudo wpa_cli interface | grep -E "p2p-dev" | tail -1)
@@ -78,7 +76,8 @@ do
 	p2pinterface=$(echo "${ain}" | grep "p2p-wl" | grep -v "interface")
 	echo $p2pinterface
 
-	sudo ifconfig $p2pinterface 192.168.173.1
+	sudo nmcli device set $p2pinterface managed no
+	sudo ip addr add 192.168.173.1/24 dev $p2pinterface
 	printf "start	192.168.173.80\n">udhcpd.conf
 	printf "end	192.168.173.80\n">>udhcpd.conf
 	printf "interface	$p2pinterface\n">>udhcpd.conf

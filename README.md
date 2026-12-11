@@ -4,45 +4,19 @@ lazycast: A Simple Wireless Display Receiver
 lazycast is a simple wifi display receiver. It was originally targeted Raspberry Pi (as display) and Windows 8.1/10 (as source), but it **might** also work on other Linux platforms and Miracast sources. (For other Linux systems, skip the preparation section. For video playback from Android sources, modify the ``player_select`` option in ``d2.py``.) For Windows 10 systems, the Miracast over Infrastructure (**MICE**) feature is also supported, which may provide better user experiences. In general, lazycast does not require re-compilation of wpa_supplicant to support various p2p functionalities, and should work on an "out of the box" Raspberry Pi.
 
 # OS
-Select "**Raspberry Pi OS (Legacy, 32-bit)** A port of Debian Bullseye with security updates and desktop environment" when flashing the SD card. Debian Bookworm seems to cause some issues.
+This fork targets the **Raspberry Pi 4** on current **Raspberry Pi OS (Bookworm or Trixie, 64-bit)**. The OpenMAX-based players from upstream don't exist on this OS. Video is played by GStreamer with the Pi 4's hardware H.264 decoder (`v4l2h264dec`). No `userland` build or `config.txt` changes are needed.
 
-On a fresh OS, install ``cmake``:
-```
-sudo apt install cmake
-```
-Clone the Raspberry Pi userland repo and run ``buildme``:
-```
-git clone https://github.com/raspberrypi/userland
-cd userland
-./buildme
-```
-Replace ``vc4-kms-v3d`` with ``vc4-fkms-v3d`` in ``/boot/config.txt``:
-```
-sudo sed -i 's/vc4-kms-v3d/vc4-fkms-v3d/g' /boot/config.txt
-```
-Then reboot:
-```
-sudo reboot
-```
-(You can see [this post](https://github.com/homeworkc/lazycast/issues/100#issuecomment-1003732280) for more details.)
 ## Build Binaries
-Install packages (for compiling the players):
+Install packages:
 ```
-sudo apt install libx11-dev libasound2-dev libavformat-dev libavcodec-dev python3-evdev
-```
-Compile libraries on Pi:
-```
-cd /opt/vc/src/hello_pi/libs/ilclient/
-sudo make
-cd /opt/vc/src/hello_pi/hello_video
-sudo make
+sudo apt install busybox libx11-dev python3-evdev gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
 ```
 Clone this repo (to a desired directory):
 ```
 cd ~/
-git clone https://github.com/homeworkc/lazycast
+git clone <url of this fork> lazycast
 ```
-Go to the ``lazycast`` directory and then ``make``:
+Go to the ``lazycast`` directory and then ``make`` (this only builds the optional mouse/keyboard control tools):
 ```
 cd lazycast
 make
@@ -56,29 +30,29 @@ It is recommended to stop casting by the controls on the source (e.g., the PC) s
 # Tips
 Set the resolution on the source side. lazycast advertises all possible resolutions regardless of the current rendering resolution. Therefore, you may want to change the resolution (on the source) to match the actual resolution of the display connecting to Pi.  
 
-Modify parameters in the "settings" section in ``d2.py`` to change the sound output port (hdmi/3.5mm) and preferred player.  
+Modify parameters in the "settings" section in ``d2.py`` to change the player. Sound goes to the system's default audio output, which you select in the desktop's volume menu. If hardware decoding fails, set ``video_decoder = 'avdec_h264'`` to decode in software.  
 
-The maximum resolutions supported are 1920x1080p60 and 1920x1200p30. The GPU on Pi may struggle to handle 1920x1080p60, which results in high latency. In this case, reduce the FPS to 1920x1080p50.  
+The player uses ``waylandsink`` (fullscreen) when started from the desktop and ``kmssink`` when there is no desktop (e.g. Raspberry Pi OS Lite).  
+
+The maximum resolutions supported are 1920x1080p60 and 1920x1200p30. The Pi may struggle to handle 1920x1080p60, which results in high latency. In this case, reduce the FPS to 1920x1080p50.  
 
 To change the default PIN number, replace the string ``31415926`` in ``all.sh`` to another 8-digit number.  
 
-You can hide Pi's cursor by using ``unclutter -idle 3``. See [this post](https://forums.raspberrypi.com/viewtopic.php?t=234879#p1437648).
-
 After Pi connects to the source, it has an IP address of ``192.168.173.1`` and this connection can be reused for other purposes like SSH. On the other hand, since they are under the same subnet, precautions should be taken to prevent unauthorized access to Pi by anyone who knows the PIN number.    
 
-Two in-house players are written for Raspberry Pi 3. VLC, omxplayer or gstreamer can be used instead on other platforms. (See [here](https://gstreamer.freedesktop.org/documentation/installing/on-linux.html) for details of installing gstreamer.) 
+The player doesn't request a new keyframe from the source when packets are lost, so after heavy interference the picture may stay corrupted until the source sends its next keyframe.
 
-**It is very important that no background WiFi scanning occurs during casting. On Raspberry Pi, lazycast will automatically disable ``lxpanel`` during casting (in order to stop the ``lxplug-network`` plugin from scanning the network), and re-enable ``lxpanel`` after the casting is terminated. You may want to disable ``wlan0`` completely (``sudo ifconfig wlan0 down``) especially if ``wlan0`` is not currently connected to any network (and periodic scanning will be triggered in such a case). You can double-check that no background WiFi scanning happens by running ``iw event`` in a second terminal (and no event should be shown). [This post](https://forums.raspberrypi.com/viewtopic.php?t=250729#p1772473) has more information.**
+**It is very important that no background WiFi scanning occurs during casting. NetworkManager scans periodically while ``wlan0`` is not connected to any network, so either connect ``wlan0`` to a network or avoid opening the desktop's network menu during casting. Don't take ``wlan0`` down or set it to unmanaged: the p2p interface lazycast uses is created on top of it. You can double-check that no background WiFi scanning happens by running ``iw event`` in a second terminal (and no event should be shown). [This post](https://forums.raspberrypi.com/viewtopic.php?t=250729#p1772473) has more information.**
 
 
-To redirect mouse and keyboard inputs on Pi, first install evdev (``pip install evdev``) and then set ``enable_mouse_keyboard`` to ``1`` in ``d2.py``. You also need to allow mouse and keyboard inputs on the PC.
+To redirect mouse and keyboard inputs on Pi, first install evdev (``sudo apt install python3-evdev``) and then set ``enable_mouse_keyboard`` to ``1`` in ``d2.py``. You also need to allow mouse and keyboard inputs on the PC.
 
 # Known issues
 lazycast tries to remember the pairing credentials so that entering the PIN is only needed once for each device. However, this feature does not seem to work properly all the time with recent Raspbian images. Therefore, re-pairing may be needed after every Raspberry Pi reboot. Try clearing the 'lazycast' information on the source device before re-pairing if you run into pairing problems.  
 
-Player2 seems to have a double-free bug which causes it to crash when playing some videos. Currently a workaround (that constantly monitors the liveliness of player2) is implemented.
+If the player exits (e.g. on a stream error), lazycast restarts it automatically.
 
-Latency: Limited by the implementation of the rtp player used. (In VLC, latency can be reduced from 1200 to 300ms by lowering the network cache value.)  
+Latency: Limited by the rtp player used. The GStreamer jitter buffer is set to 100ms (``rtpjitterbuffer latency=100`` in ``d2.py``); lower values reduce latency but increase glitches.  
 
 Due to the overcrowded nature of the wifi spectrum and the use of unreliable rtp transmission, you may experience some video glitching/audio stuttering. The in-house players employ several mechanisms to conceal transmission error, but it may still be noticeable in challenging wireless environments. Interference from other devices may cause disconnections.  
 
@@ -90,13 +64,13 @@ HDCP(content protection): Neither the key nor the hardware is available on Pi an
 
 # Start on boot
 
-Append this line to ``/etc/xdg/lxsession/LXDE-pi/autostart``:
+Append this line to ``~/.config/labwc/autostart`` (create the file if it doesn't exist):
 ```
-@lxterminal -l --working-directory=<absolute path of lazycast> -e ./all.sh
+lxterminal -l --working-directory=<absolute path of lazycast> -e ./all.sh &
 ```
 For example, if lazycast is placed under ``~/`` (which is ``/home/pi/``, if your username is ``pi``), append the following line to the file:
 ```
-@lxterminal -l --working-directory=/home/pi/lazycast -e ./all.sh
+lxterminal -l --working-directory=/home/pi/lazycast -e ./all.sh &
 ```
 
 # Miracast over Infrastructure
@@ -111,7 +85,7 @@ Install avahi-utils:
 sudo apt install avahi-utils
 ```
 Make sure the Windows 10 PC is on the same network as the Pi. You can try pinging the Pi from the PC.  
-NetworkManager is **not** required for this version of MICE. However, using MICE will disable the built-in WiFi UI. (To restore the built-in WiFi UI after MICE, either run ``resetwpa.sh`` or simply reboot.)   
+MICE talks to the ``wpa_supplicant`` instance that NetworkManager already runs, so the built-in WiFi UI keeps working.   
 ## Usage
 Make sure there is no p2p interface that has already been created and ``all.sh`` is not running. (Make sure ``all.sh`` does not start on boot and then simply reboot.)  
 
@@ -123,5 +97,4 @@ Windows 10 assigns the name of the display differently when using MICE. If the m
 
 If you wish to run MICE and wifi p2p simultaneously, set the parameter ``concurrent`` to ``1`` in ``newmice.py`` and only uses ``mice.sh``. When there are multiple IPs assigned to the Pi and mDNS does not seem to be working, manually set the ``ipstr`` variable in ``newmice.py`` to the target IP of Pi and a PC will try to connect to this IP directly.  
 # Others
-Some parts of the video player1 are modified from the codes on https://github.com/Apress/raspberry-pi-gpu-audio-video-prog. Many thanks to the author of "Raspberry Pi GPU Audio Video Programming" and, by extension, authors of omxplayer.  
 Using any part of the codes in this project in commercial products is prohibited.

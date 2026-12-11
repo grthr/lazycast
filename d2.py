@@ -22,18 +22,14 @@ from threading import Thread
 import time
 from time import sleep
 import sys
-import subprocess
 import argparse
+import glob
 ##################### Settings #####################
-player_select = 2
-# 0: non-RPi systems. (using vlc or gstreamer)
-# 1: player1 has lower latency.
-# 2: player2 handles still images and sound better.
-# 3: omxplayer # Using this option for video playback on Android
-sound_output_select = 2
-# 0: HDMI sound output
-# 1: 3.5mm audio jack output
-# 2: alsa
+player_select = 1
+# 0: non-RPi systems. (using vlc)
+# 1: gstreamer with the Raspberry Pi 4 hardware H.264 decoder
+video_decoder = 'v4l2h264dec'
+# Use 'avdec_h264' for software decoding if hardware decoding fails
 disable_1920_1080_60fps = 1
 enable_mouse_keyboard = 0
 
@@ -176,13 +172,19 @@ def hidcprocessing(hidcsock):
 
 
 
-cpuinfo = os.popen('grep Hardware /proc/cpuinfo')
-cpustr = cpuinfo.read()
-runonpi = 'BCM2835' in cpustr or 'BCM2711' in cpustr
-cpuinfo.close()
+runonpi = False
+if os.path.exists('/proc/device-tree/model'):
+	with open('/proc/device-tree/model') as modelfile:
+		runonpi = 'Raspberry Pi' in modelfile.read()
 
 if runonpi and not os.path.exists('edid.txt'):
-	os.system('tvservice -d edid.txt')
+	for edidpath in sorted(glob.glob('/sys/class/drm/card*-HDMI-A-*/edid')):
+		with open(edidpath, 'rb') as sysfsedid:
+			connectededid = sysfsedid.read()
+		if connectededid:
+			with open('edid.txt', 'wb') as edidfile:
+				edidfile.write(connectededid)
+			break
 
 edidlen = 0
 if os.path.exists('edid.txt'):
@@ -222,10 +224,7 @@ data = data.decode()
 print("---M3--->\n" + data)
 
 msg = 'wfd_client_rtp_ports: RTP/AVP/UDP;unicast 1028 0 mode=play\r\n'
-if player_select == 2:
-	msg = msg + 'wfd_audio_codecs: LPCM 00000002 00\r\n'
-else:
-	msg = msg + 'wfd_audio_codecs: AAC 00000001 00\r\n'
+msg = msg + 'wfd_audio_codecs: AAC 00000001 00\r\n'
 
 if disable_1920_1080_60fps == 1:
 	msg = msg + 'wfd_video_formats: 00 00 02 10 0001FEFF 3FFFFFFF 00000FFF 00 0000 0000 00 none none\r\n'
@@ -238,10 +237,6 @@ msg = msg +'wfd_3d_video_formats: none\r\n'\
 	+'wfd_uibc_capability: input_category_list=GENERIC, HIDC;generic_cap_list=Keyboard, Mouse;hidc_cap_list=Keyboard/USB, Mouse/USB;port=none\r\n'\
 	+'wfd_standby_resume_capability: none\r\n'\
 	+'wfd_content_protection: none\r\n'
-
-
-if runonpi:
-	os.system('pkill lxpanel')
 
 
 if 'wfd_display_edid' in data and edidlen != 0:
@@ -355,8 +350,6 @@ def killall(control):
         os.system('pkill vlc')
         os.system('pkill cvlc')
         os.system('pkill gst-launch-1.0')
-        os.system('pkill player.bin')
-        os.system('pkill h264.bin')
         if display_power_management == 1:
                 os.system('vcgencmd display_power 0')
         if control:
@@ -408,32 +401,17 @@ def launchplayer(player_select):
 	if display_power_management == 1:
 		os.system('vcgencmd display_power 1')
 	if player_select == 0:
-		# os.system('gst-launch-1.0 -v udpsrc port=1028 ! application/x-rtp,media=video,encoding-name=H264 ! queue ! rtph264depay ! avdec_h264 ! autovideosink &')
-		# os.system('gst-launch-1.0 -v udpsrc port=1028 ! video/mpegts ! tsdemux !  h264parse ! queue ! avdec_h264 ! ximagesink sync=false &')
-		# os.system('gst-launch-1.0  -v  playbin   uri=udp://0.0.0.0:1028/wfd1.0/streamid=0  video-sink=ximagesink audio-sink=alsasink sync=false &')
-		# os.system('gst-launch-1.0  -v  playbin   uri=udp://0.0.0.0:1028/wfd1.0/streamid=0  video-sink=xvimagesink audio-sink=alsasink sync=false &')
-		if False: # Change False to True if you want to use gstreamer
-			os.system('gst-launch-1.0  -v  playbin   uri=udp://0.0.0.0:1028/wfd1.0/streamid=0  video-sink=autovideosink audio-sink=alsasink sync=false &')
-		else:
-			os.system('vlc --fullscreen rtp://0.0.0.0:1028/wfd1.0/streamid=0 --intf dummy --no-ts-trust-pcr --ts-seek-percent --network-caching=300 --no-mouse-events & ')
+		os.system('vlc --fullscreen rtp://0.0.0.0:1028/wfd1.0/streamid=0 --intf dummy --no-ts-trust-pcr --ts-seek-percent --network-caching=300 --no-mouse-events & ')
 	elif player_select == 1:
-		os.system('./player/player.bin '+str(idrsockport)+' '+str(sound_output_select)+' &')
-	elif player_select == 2:
-		sinkip = sock.getsockname()[0]
-		print(sinkip)
-		print('./h264/h264.bin '+str(idrsockport)+' '+str(sound_output_select)+' '+sinkip+' &')
-		os.system('./h264/h264.bin '+str(idrsockport)+' '+str(sound_output_select)+' '+sinkip+' &')
-	elif player_select == 3:
-		#if 'MSMiracastSource' in m2data:
-		#	os.system('omxplayer rtp://0.0.0.0:1028 -n -1 --live &') # For Windows 10 when no sound is playing
-		#else:
-		#	os.system('omxplayer rtp://0.0.0.0:1028 --live &')
-		#os.system('omxplayer rtp://0.0.0.0:1028 -i')
-		omxplayerinfo = subprocess.Popen('omxplayer rtp://0.0.0.0:1028 -i'.split(),stderr=subprocess.PIPE).communicate()
-		if '0 channels' in omxplayerinfo[1]:
-			os.system('omxplayer rtp://0.0.0.0:1028 -n -1 --live &') # For Windows 10 when no sound is playing
+		if 'WAYLAND_DISPLAY' in os.environ:
+			videosink = 'waylandsink fullscreen=true'
 		else:
-			os.system('omxplayer rtp://0.0.0.0:1028 --live &')
+			videosink = 'kmssink driver-name=vc4'
+		os.system('gst-launch-1.0 udpsrc port=1028 buffer-size=2000000'
+			+ ' caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=MP2T"'
+			+ ' ! rtpjitterbuffer latency=100 ! rtpmp2tdepay ! tsdemux name=demux'
+			+ ' demux. ! h264parse ! queue ! ' + video_decoder + ' ! ' + videosink + ' sync=false'
+			+ ' demux. ! aacparse ! queue ! avdec_aac ! audioconvert ! audioresample ! autoaudiosink sync=false &')
 
 launchplayer(player_select)
 
@@ -471,10 +449,10 @@ while True:
 			except socket.error as e:
 				err = e.args[0]
 				if err == errno.EAGAIN or err == errno.EWOULDBLOCK:
-					processrunning = os.popen('ps au').read()
-					if player_select == 2 and 'h264.bin' not in processrunning:
-						launchplayer(player_select)						
-						sleep(0.01)
+					processrunning = os.popen('ps ax').read()
+					if player_select == 1 and 'gst-launch-1.0' not in processrunning:
+						launchplayer(player_select)
+						sleep(1)
 					else:
 						watchdog = watchdog + 1
 						if watchdog == 70/0.01:
@@ -530,10 +508,6 @@ while True:
 
 idrsock.close()
 sock.close()
-
-
-if runonpi:
-	os.system('nohup lxpanel --profile LXDE-pi &')
 
 if usehidc:
 	hidcsock.close()
